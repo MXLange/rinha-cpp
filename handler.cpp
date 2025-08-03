@@ -49,8 +49,8 @@ bool GetHandler::handleGet(CivetServer *, struct mg_connection *conn)
 
     auto summary = memory_.getPaymentSummary(internal, from, to);
     json j = {
-        {"totalRequests", summary.defaultSummary.totalRequests},
-        {"totalAmount", summary.defaultSummary.totalAmount}};
+        {"default", {{"totalRequests", summary.defaultSummary.totalRequests}, {"totalAmount", summary.defaultSummary.totalAmount}}},
+        {"fallback", {{"totalRequests", summary.fallbackSummary.totalRequests}, {"totalAmount", summary.fallbackSummary.totalAmount}}}};
 
     mg_printf(conn,
               "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n%s",

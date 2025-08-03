@@ -112,11 +112,16 @@ PaymentSummary Memory::getPaymentSummary(const std::string &internal, const std:
               << ", from: " << from << ", to: " << to << std::endl;
 
     PaymentSummary summary;
-    std::lock_guard<std::mutex> lock(executedPaymentsMutex_);
+
+        std::lock_guard<std::mutex> lock(executedPaymentsMutex_);
 
     bool hasInternal = !internal.empty();
     bool hasFrom = !from.empty();
     bool hasTo = !to.empty();
+
+    std::cout << "hasInternal: " << hasInternal
+              << ", hasFrom: " << hasFrom
+              << ", hasTo: " << hasTo << std::endl;
 
     std::chrono::system_clock::time_point fromTime;
     std::chrono::system_clock::time_point toTime;
@@ -140,7 +145,6 @@ PaymentSummary Memory::getPaymentSummary(const std::string &internal, const std:
 
         if (payment.isDefault)
         {
-
             summary.defaultSummary.totalRequests++;
             summary.defaultSummary.totalAmount += payment.amount;
         }
