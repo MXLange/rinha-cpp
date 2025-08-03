@@ -25,17 +25,24 @@ bool PostHandler::handlePost(CivetServer *, struct mg_connection *conn)
     return true;
 }
 
-GetHandler::GetHandler(Memory &memory) : memory_(memory) {}
+double round2(double value)
+{
+    return std::round(value * 100.0) / 100.0;
+}
+
+GetHandler::GetHandler(Memory &memory, std::mutex &mutex) : memory_(memory), mutex_(mutex) {}
 
 bool GetHandler::handleGet(CivetServer *, struct mg_connection *conn)
 {
+    std::string internal, from, to;
+
+    // Extrai query params
     const struct mg_request_info *req = mg_get_request_info(conn);
     std::string query = req->query_string ? req->query_string : "";
 
-    std::string internal, from, to;
     if (!query.empty())
     {
-        char internalBuf[64], fromBuf[64], toBuf[64];
+        char internalBuf[64]{}, fromBuf[64]{}, toBuf[64]{};
         const char *data = query.c_str();
         std::size_t len = query.length();
 
@@ -47,10 +54,16 @@ bool GetHandler::handleGet(CivetServer *, struct mg_connection *conn)
         to = toBuf;
     }
 
-    auto summary = memory_.getPaymentSummary(internal, from, to);
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    PaymentSummary summary;
+
+    summary = memory_.getPaymentSummary(internal, from, to);
+
+    // Monta JSON e responde fora do lock
     json j = {
-        {"default", {{"totalRequests", summary.defaultSummary.totalRequests}, {"totalAmount", summary.defaultSummary.totalAmount}}},
-        {"fallback", {{"totalRequests", summary.fallbackSummary.totalRequests}, {"totalAmount", summary.fallbackSummary.totalAmount}}}};
+        {"default", {{"totalRequests", summary.defaultSummary.totalRequests}, {"totalAmount", round2(summary.defaultSummary.totalAmount)}}},
+        {"fallback", {{"totalRequests", summary.fallbackSummary.totalRequests}, {"totalAmount", round2(summary.fallbackSummary.totalAmount)}}}};
 
     mg_printf(conn,
               "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n%s",

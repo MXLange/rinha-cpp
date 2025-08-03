@@ -107,51 +107,39 @@ T safeGet(const json &j, const std::string &key, T fallback = T{})
 
 PaymentSummary Memory::getPaymentSummary(const std::string &internal, const std::string &from, const std::string &to)
 {
-
-    std::cout << "getPaymentSummary called with internal: " << internal
-              << ", from: " << from << ", to: " << to << std::endl;
-
     PaymentSummary summary;
-
-        std::lock_guard<std::mutex> lock(executedPaymentsMutex_);
 
     bool hasInternal = !internal.empty();
     bool hasFrom = !from.empty();
     bool hasTo = !to.empty();
 
-    std::cout << "hasInternal: " << hasInternal
-              << ", hasFrom: " << hasFrom
-              << ", hasTo: " << hasTo << std::endl;
-
     std::chrono::system_clock::time_point fromTime;
     std::chrono::system_clock::time_point toTime;
 
     if (hasFrom)
-    {
         fromTime = parse(from);
-    }
-
     if (hasTo)
-    {
         toTime = parse(to);
-    }
 
-    for (const auto &payment : executedPayments_)
     {
-        if (hasFrom && payment.timestamp < fromTime)
-            continue;
-        if (hasTo && payment.timestamp > toTime)
-            continue;
+        std::lock_guard<std::mutex> lock(executedPaymentsMutex_);
+        for (const auto &payment : executedPayments_)
+        {
+            if (hasFrom && payment.timestamp < fromTime)
+                continue;
+            if (hasTo && payment.timestamp > toTime)
+                continue;
 
-        if (payment.isDefault)
-        {
-            summary.defaultSummary.totalRequests++;
-            summary.defaultSummary.totalAmount += payment.amount;
-        }
-        else
-        {
-            summary.fallbackSummary.totalRequests++;
-            summary.fallbackSummary.totalAmount += payment.amount;
+            if (payment.isDefault)
+            {
+                summary.defaultSummary.totalRequests++;
+                summary.defaultSummary.totalAmount += payment.amount;
+            }
+            else
+            {
+                summary.fallbackSummary.totalRequests++;
+                summary.fallbackSummary.totalAmount += payment.amount;
+            }
         }
     }
 
@@ -162,15 +150,10 @@ PaymentSummary Memory::getPaymentSummary(const std::string &internal, const std:
         std::string readBuffer;
 
         std::string url = instanceUrl_ + "/payments-summary?internal=true";
-
         if (hasFrom)
-        {
             url += "&from=" + from;
-        }
         if (hasTo)
-        {
             url += "&to=" + to;
-        }
 
         curl = curl_easy_init();
         if (curl)
@@ -178,24 +161,56 @@ PaymentSummary Memory::getPaymentSummary(const std::string &internal, const std:
             curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
             curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, WriteCallback);
             curl_easy_setopt(curl, CURLOPT_WRITEDATA, &readBuffer);
-            curl_easy_setopt(curl, CURLOPT_TIMEOUT, 2L); // opcional, timeout de 2s
+            curl_easy_setopt(curl, CURLOPT_TIMEOUT, 2L);
 
             res = curl_easy_perform(curl);
-            if (res == CURLE_OK)
+
+            long httpCode = 0;
+            char *contentType = nullptr;
+
+            curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
+            curl_easy_getinfo(curl, CURLINFO_CONTENT_TYPE, &contentType);
+
+            if (res == CURLE_OK &&
+                httpCode >= 200 && httpCode < 300 &&
+                contentType != nullptr &&
+                std::string(contentType).find("application/json") != std::string::npos)
             {
                 try
                 {
-                    auto json = nlohmann::json::parse(readBuffer);
-                    summary.defaultSummary.totalRequests += safeGet<int>(json, "default.totalRequests");
-                    summary.defaultSummary.totalAmount += safeGet<double>(json, "default.totalAmount");
-                    summary.fallbackSummary.totalRequests += safeGet<int>(json, "fallback.totalRequests");
-                    summary.fallbackSummary.totalAmount += safeGet<double>(json, "fallback.totalAmount");
+                    auto j = nlohmann::json::parse(readBuffer);
+
+                    if (j.contains("default") && j["default"].is_object())
+                    {
+                        if (j["default"].contains("totalRequests"))
+                            summary.defaultSummary.totalRequests += j["default"]["totalRequests"].get<int>();
+                        if (j["default"].contains("totalAmount"))
+                            summary.defaultSummary.totalAmount += j["default"]["totalAmount"].get<double>();
+                    }
+
+                    if (j.contains("fallback") && j["fallback"].is_object())
+                    {
+                        if (j["fallback"].contains("totalRequests"))
+                            summary.fallbackSummary.totalRequests += j["fallback"]["totalRequests"].get<int>();
+                        if (j["fallback"].contains("totalAmount"))
+                            summary.fallbackSummary.totalAmount += j["fallback"]["totalAmount"].get<double>();
+                    }
                 }
                 catch (const std::exception &e)
                 {
                     std::cerr << "Erro ao processar resposta JSON: " << e.what() << std::endl;
+                    std::cerr << "Conteúdo recebido (readBuffer): [" << readBuffer << "]\n";
                 }
             }
+            else
+            {
+                std::cerr << "[WARN] Resposta inválida da instância remota:\n"
+                          << "  URL: " << url << "\n"
+                          << "  Status HTTP: " << httpCode << "\n"
+                          << "  Content-Type: " << (contentType ? contentType : "NULL") << "\n"
+                          << "  Conteúdo bruto: [" << readBuffer << "]\n";
+            }
+
             curl_easy_cleanup(curl);
         }
     }

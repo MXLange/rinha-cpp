@@ -5,8 +5,9 @@ TARGET = app
 CXX = g++
 CC = gcc
 
-CXXFLAGS = -std=c++17 -Wall -Wextra -pthread -DNO_SSL
-CFLAGS = -Wall -Wextra -pthread -DNO_SSL
+# Otimizações adicionadas: -O3 -march=native -flto -fno-omit-frame-pointer -DNDEBUG
+CXXFLAGS = -std=c++17 -Wall -Wextra -pthread -DNO_SSL -O3 -march=native -flto -fno-omit-frame-pointer -DNDEBUG
+CFLAGS = -Wall -Wextra -pthread -DNO_SSL -O3 -march=native -flto -fno-omit-frame-pointer -DNDEBUG
 
 # Diretórios de include
 INCLUDES = -I. -I./json/include -I./civetweb/include

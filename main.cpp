@@ -16,30 +16,37 @@
 #include "memory.hpp"
 #include "fetch.hpp" // sua classe Fetch com send()
 
-void paymentWorker(Memory &memory, Fetch &fetch)
+void paymentWorker(Memory &memory, Fetch &fetch, std::mutex &mutex)
 {
     while (true)
     {
         Payment p;
-        bool hasPayment = memory.getNextUnprocessed(std::ref(p));
+        bool hasPayment = false;
+
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            hasPayment = memory.getNextUnprocessed(p);
+        }
 
         if (!hasPayment)
         {
-            // Nenhum pagamento pendente, espera um pouco
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
             continue;
         }
 
         std::string errorOut;
+        bool sentOk = fetch.sendPayment(p, errorOut);
 
-        bool sentOk = fetch.sendPayment(std::ref(p), errorOut);
-        if (sentOk)
         {
-            memory.markAsProcessed(std::ref(p));
-        }
-        else
-        {
-            memory.addPayment(std::ref(p));
+            std::lock_guard<std::mutex> lock(mutex);
+            if (sentOk)
+            {
+                memory.markAsProcessed(p);
+            }
+            else
+            {
+                memory.addPayment(p);
+            }
         }
     }
 }
@@ -58,6 +65,9 @@ int main()
     else
     {
         std::cout << "Variáveis de ambiente definidas corretamente." << std::endl;
+        std::cout << "API_INSTANCES: " << apiInstances << std::endl;
+        std::cout << "BASE_URL_DEFAULT: " << processorDefault << std::endl;
+        std::cout << "BASE_URL_FALLBACK: " << processorFallback << std::endl;
     }
 
     const char *options[] = {
@@ -72,13 +82,15 @@ int main()
 
     std::string instanceUrl = std::string(apiInstances);
 
+    std::mutex mutex = std::mutex();
+
     Memory memory(instanceUrl);
     PostHandler postHandler(std::ref(memory));
-    GetHandler getHandler(std::ref(memory));
+    GetHandler getHandler(std::ref(memory), std::ref(mutex));
     HealthHandler healthHandler;
     Fetch fetch(processorDefault, processorFallback);
 
-    std::thread worker(paymentWorker, std::ref(memory), std::ref(fetch));
+    std::thread worker(paymentWorker, std::ref(memory), std::ref(fetch), std::ref(mutex));
 
     server.addHandler("/payments", postHandler);
     server.addHandler("/payments-summary", getHandler);
