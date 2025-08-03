@@ -1,4 +1,4 @@
 *.o
-civetweb
-json
+civetweb/
+json/
 .vscode
