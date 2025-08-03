@@ -26,6 +26,9 @@ private:
     std::list<Payment> payments_;
     std::mutex paymentsMutex_;
 
+    std::list<Payment> executedPayments_;
+    std::mutex executedPaymentsMutex_;
+
     std::string instanceUrl_;
 };
 

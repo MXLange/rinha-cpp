@@ -73,21 +73,18 @@ bool Memory::getNextUnprocessed(Payment &out)
     if (payments_.empty())
         return false;
 
-    for (auto it = payments_.begin(); it != payments_.end(); ++it)
-    {
-        if (!it->processed)
-        {
-            out = *it;
-            return true;
-        }
-    }
-    return false;
+    out = std::move(payments_.front());
+    payments_.pop_front();
+    out.processed = false; // Garantir que o pagamento não está marcado como processado
+
+    return true;
 }
 
 void Memory::markAsProcessed(Payment &p)
 {
-    std::lock_guard<std::mutex> lock(paymentsMutex_);
-    p.processed = true;
+    std::lock_guard<std::mutex> lock(executedPaymentsMutex_);
+    p.processed = true; // Marcar como processado
+    executedPayments_.push_back(std::move(p));
 }
 
 // size_t Memory::pendingCount()
@@ -102,10 +99,20 @@ void Memory::markAsProcessed(Payment &p)
 //     return processed_.size();
 // }
 
+template <typename T>
+T safeGet(const json &j, const std::string &key, T fallback = T{})
+{
+    return (j.contains(key) && !j[key].is_null()) ? j[key].get<T>() : fallback;
+}
+
 PaymentSummary Memory::getPaymentSummary(const std::string &internal, const std::string &from, const std::string &to)
 {
+
+    std::cout << "getPaymentSummary called with internal: " << internal
+              << ", from: " << from << ", to: " << to << std::endl;
+
     PaymentSummary summary;
-    std::lock_guard<std::mutex> lock(paymentsMutex_);
+    std::lock_guard<std::mutex> lock(executedPaymentsMutex_);
 
     bool hasInternal = !internal.empty();
     bool hasFrom = !from.empty();
@@ -124,10 +131,8 @@ PaymentSummary Memory::getPaymentSummary(const std::string &internal, const std:
         toTime = parse(to);
     }
 
-    for (const auto &payment : payments_)
+    for (const auto &payment : executedPayments_)
     {
-        if (!payment.processed)
-            continue;
         if (hasFrom && payment.timestamp < fromTime)
             continue;
         if (hasTo && payment.timestamp > toTime)
@@ -146,21 +151,21 @@ PaymentSummary Memory::getPaymentSummary(const std::string &internal, const std:
         }
     }
 
-    if (hasInternal)
+    if (!hasInternal)
     {
         CURL *curl;
         CURLcode res;
         std::string readBuffer;
 
-        std::string url = instanceUrl_ + "/payments-summary";
+        std::string url = instanceUrl_ + "/payments-summary?internal=true";
 
         if (hasFrom)
         {
-            url += "?from=" + from;
+            url += "&from=" + from;
         }
         if (hasTo)
         {
-            url += (hasFrom ? "&" : "?") + std::string("to=") + to;
+            url += "&to=" + to;
         }
 
         curl = curl_easy_init();
@@ -177,10 +182,10 @@ PaymentSummary Memory::getPaymentSummary(const std::string &internal, const std:
                 try
                 {
                     auto json = nlohmann::json::parse(readBuffer);
-                    summary.defaultSummary.totalRequests += json["default.totalRequests"].get<int>();
-                    summary.defaultSummary.totalAmount += json["default.totalAmount"].get<double>();
-                    summary.fallbackSummary.totalRequests += json["fallback.totalRequests"].get<int>();
-                    summary.fallbackSummary.totalAmount += json["fallback.totalAmount"].get<double>();
+                    summary.defaultSummary.totalRequests += safeGet<int>(json, "default.totalRequests");
+                    summary.defaultSummary.totalAmount += safeGet<double>(json, "default.totalAmount");
+                    summary.fallbackSummary.totalRequests += safeGet<int>(json, "fallback.totalRequests");
+                    summary.fallbackSummary.totalAmount += safeGet<double>(json, "fallback.totalAmount");
                 }
                 catch (const std::exception &e)
                 {
