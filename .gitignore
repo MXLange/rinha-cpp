@@ -1,0 +1,4 @@
+*.o
+civetweb
+json
+.vscode
